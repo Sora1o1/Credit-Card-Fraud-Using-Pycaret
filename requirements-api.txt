@@ -1,0 +1,37 @@
+# API dependencies
+
+# FastAPI and server
+fastapi==0.108.0
+uvicorn[standard]==0.25.0
+pydantic==2.5.3
+python-multipart==0.0.6
+
+# Rate limiting
+slowapi==0.1.9
+
+# Monitoring
+prometheus-client==0.19.0
+
+# Caching and async
+redis==5.0.1
+aioredis==2.0.1
+
+# Database
+psycopg2-binary==2.9.9
+sqlalchemy==2.0.23
+
+# Security
+python-jose[cryptography]==3.3.0
+passlib[bcrypt]==1.7.4
+
+# HTTP client
+httpx==0.26.0
+requests==2.31.0
+
+# Configuration
+python-dotenv==1.0.0
+
+# Core dependencies (from main project)
+pandas>=1.5.0
+numpy>=1.23.0
+scikit-learn>=1.2.0

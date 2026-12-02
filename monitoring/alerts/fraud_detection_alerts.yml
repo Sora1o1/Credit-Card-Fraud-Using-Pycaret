@@ -1,0 +1,146 @@
+groups:
+  - name: fraud_detection_alerts
+    interval: 30s
+    rules:
+      # API Availability Alerts
+      - alert: APIDown
+        expr: up{job="fraud-api"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Fraud Detection API is down"
+          description: "API has been down for more than 2 minutes"
+
+      # Performance Alerts
+      - alert: HighPredictionLatency
+        expr: histogram_quantile(0.95, rate(prediction_latency_seconds_bucket[5m])) > 0.5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High prediction latency detected"
+          description: "P95 latency is {{ $value }}s (threshold: 0.5s)"
+
+      - alert: CriticalPredictionLatency
+        expr: histogram_quantile(0.95, rate(prediction_latency_seconds_bucket[5m])) > 1.0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Critical prediction latency"
+          description: "P95 latency is {{ $value }}s (threshold: 1.0s)"
+
+      # Error Rate Alerts
+      - alert: HighErrorRate
+        expr: rate(prediction_errors_total[5m]) / rate(prediction_requests_total[5m]) > 0.01
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High error rate detected"
+          description: "Error rate is {{ $value | humanizePercentage }}"
+
+      - alert: CriticalErrorRate
+        expr: rate(prediction_errors_total[5m]) / rate(prediction_requests_total[5m]) > 0.05
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Critical error rate"
+          description: "Error rate is {{ $value | humanizePercentage }}"
+
+      # Resource Utilization Alerts
+      - alert: HighMemoryUsage
+        expr: container_memory_usage_bytes{name="fraud-api"} / container_spec_memory_limit_bytes{name="fraud-api"} > 0.90
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High memory usage"
+          description: "Memory usage is {{ $value | humanizePercentage }}"
+
+      - alert: HighCPUUsage
+        expr: rate(container_cpu_usage_seconds_total{name="fraud-api"}[5m]) > 0.90
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High CPU usage"
+          description: "CPU usage is {{ $value | humanizePercentage }}"
+
+      # ML Model Performance Alerts
+      - alert: LowModelConfidence
+        expr: avg(model_confidence_score) < 0.6
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Low average model confidence"
+          description: "Average confidence is {{ $value }} (threshold: 0.6)"
+
+      - alert: AbnormalFraudRate
+        expr: abs(rate(fraud_detected_total[1h]) - avg_over_time(rate(fraud_detected_total[1h])[7d])) / avg_over_time(rate(fraud_detected_total[1h])[7d]) > 0.3
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Abnormal fraud detection rate"
+          description: "Fraud rate deviated by {{ $value | humanizePercentage }} from 7-day average"
+
+      - alert: HighFalsePositiveRate
+        expr: rate(false_positive_total[1h]) / rate(prediction_requests_total[1h]) > 0.10
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High false positive rate"
+          description: "False positive rate is {{ $value | humanizePercentage }}"
+
+      # Database Alerts
+      - alert: DatabaseConnectionPoolExhausted
+        expr: pg_stat_activity_count > 90
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Database connection pool exhausted"
+          description: "Active connections: {{ $value }}"
+
+      - alert: SlowQueries
+        expr: rate(pg_stat_database_tup_fetched[5m]) / rate(pg_stat_database_tup_returned[5m]) < 0.5
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Slow database queries detected"
+          description: "Query efficiency is {{ $value | humanizePercentage }}"
+
+      # Cache Alerts
+      - alert: LowCacheHitRate
+        expr: rate(redis_keyspace_hits_total[5m]) / (rate(redis_keyspace_hits_total[5m]) + rate(redis_keyspace_misses_total[5m])) < 0.80
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Low Redis cache hit rate"
+          description: "Cache hit rate is {{ $value | humanizePercentage }}"
+
+      - alert: RedisMemoryHigh
+        expr: redis_memory_used_bytes / redis_memory_max_bytes > 0.90
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Redis memory usage high"
+          description: "Redis using {{ $value | humanizePercentage }} of allocated memory"
+
+      # Disk Space Alerts
+      - alert: LowDiskSpace
+        expr: (node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"}) < 0.10
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Low disk space"
+          description: "Only {{ $value | humanizePercentage }} disk space remaining"

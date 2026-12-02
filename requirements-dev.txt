@@ -1,0 +1,42 @@
+# Development and testing dependencies
+
+# Testing framework
+pytest==7.4.3
+pytest-cov==4.1.0
+pytest-asyncio==0.21.1
+pytest-mock==3.12.0
+pytest-xdist==3.5.0  # Parallel test execution
+pytest-timeout==2.2.0
+pytest-benchmark==4.0.0
+
+# Code quality
+black==23.12.1
+flake8==7.0.0
+pylint==3.0.3
+mypy==1.8.0
+isort==5.13.2
+
+# Security scanning
+bandit==1.7.6
+safety==2.3.5
+
+# Type stubs
+pandas-stubs==2.1.4.231227
+types-requests==2.31.0.20240106
+
+# Documentation
+sphinx==7.2.6
+sphinx-rtd-theme==2.0.0
+
+# Performance profiling
+py-spy==0.3.14
+memory-profiler==0.61.0
+
+# API testing (for FastAPI integration)
+httpx==0.26.0
+fastapi==0.108.0
+uvicorn==0.25.0
+
+# Notebook testing
+nbval==0.11.0
+jupyter==1.0.0
