@@ -1,0 +1,18 @@
+# Feature Engineering Requirements
+# Install with: pip install -r requirements.txt
+
+# Core dependencies
+pandas>=1.5.0
+numpy>=1.23.0
+scipy>=1.9.0
+
+# Machine Learning
+scikit-learn>=1.1.0
+
+# Optional for visualization (used in notebooks)
+matplotlib>=3.5.0
+seaborn>=0.12.0
+
+# For testing
+pytest>=7.0.0
+pytest-cov>=3.0.0
