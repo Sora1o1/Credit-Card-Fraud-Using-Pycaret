@@ -12,7 +12,7 @@ Business Impact:
 
 import pandas as pd
 import numpy as np
-from typing import List, Dict
+from typing import List, Dict, Optional
 from datetime import datetime
 
 
@@ -28,7 +28,21 @@ class TemporalFeatureEngine:
     
     def __init__(self):
         """Initialize temporal feature engine."""
-        self.feature_names = []
+        self.feature_names: List[str] = []
+
+    def _register_features(self, names: List[str]) -> None:
+        """Register generated feature names without duplicates."""
+        for name in names:
+            if name not in self.feature_names:
+                self.feature_names.append(name)
+
+    def _to_datetime_series(self, series: pd.Series) -> pd.Series:
+        """Convert datetime, string, or numeric seconds into pandas datetime."""
+        if pd.api.types.is_datetime64_any_dtype(series):
+            return series
+        if pd.api.types.is_numeric_dtype(series):
+            return pd.to_datetime(series, unit='s', origin='2013-09-01')
+        return pd.to_datetime(series)
         
     def transform(self, df: pd.DataFrame, time_col: str = 'timestamp',
                  account_creation_col: Optional[str] = None) -> pd.DataFrame:
@@ -44,10 +58,18 @@ class TemporalFeatureEngine:
             DataFrame with temporal features
         """
         df = df.copy()
-        
-        # Ensure datetime type
-        if not pd.api.types.is_datetime64_any_dtype(df[time_col]):
-            df[time_col] = pd.to_datetime(df[time_col])
+        self.feature_names = []
+
+        if time_col not in df.columns and time_col == 'timestamp' and 'Time' in df.columns:
+            time_col = 'Time'
+
+        if time_col not in df.columns:
+            raise KeyError(f"Timestamp column '{time_col}' not found in dataframe")
+
+        df[time_col] = self._to_datetime_series(df[time_col])
+
+        if df.empty:
+            return df
         
         # Extract basic time components
         df = self._add_time_components(df, time_col)
@@ -73,7 +95,7 @@ class TemporalFeatureEngine:
         df['quarter'] = df[time_col].dt.quarter
         df['year'] = df[time_col].dt.year
         
-        self.feature_names.extend([
+        self._register_features([
             'hour', 'day_of_week', 'day_of_month', 'month', 'quarter', 'year'
         ])
         
@@ -113,7 +135,7 @@ class TemporalFeatureEngine:
         # Holiday season (November-December)
         df['is_holiday_season'] = (df['month'].isin([11, 12])).astype(int)
         
-        self.feature_names.extend([
+        self._register_features([
             'is_night', 'is_business_hours', 'is_weekend',
             'is_peak_fraud_hour', 'is_payday_period', 'is_holiday_season'
         ])
@@ -139,7 +161,7 @@ class TemporalFeatureEngine:
         df['month_sin'] = np.sin(2 * np.pi * df['month'] / 12)
         df['month_cos'] = np.cos(2 * np.pi * df['month'] / 12)
         
-        self.feature_names.extend([
+        self._register_features([
             'hour_sin', 'hour_cos', 'day_sin', 'day_cos', 'month_sin', 'month_cos'
         ])
         
@@ -174,7 +196,7 @@ class TemporalFeatureEngine:
             labels=['<1week', '1week-1month', '1-3months', '3-12months', '>1year']
         )
         
-        self.feature_names.extend([
+        self._register_features([
             'account_age_days', 'is_new_account', 'is_very_new_account'
         ])
         
