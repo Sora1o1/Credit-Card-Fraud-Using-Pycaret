@@ -106,7 +106,7 @@ def main():
     
     # Sidebar
     with st.sidebar:
-        st.image("https://via.placeholder.com/300x100/1f77b4/ffffff?text=Fraud+Detection", use_column_width=True)
+        st.markdown("### 🛡️ Fraud Detection System")
         st.markdown("---")
         
         page = st.radio(
@@ -118,13 +118,12 @@ def main():
         st.markdown("---")
         st.markdown("### About")
         st.info(
-            "Real-time fraud detection system with advanced ML, "
-            "explainable AI, and production-ready deployment. "
-            "\n\n**Features:**\n"
-            "- 95%+ fraud detection\n"
-            "- <100ms latency\n"
-            "- SHAP/LIME explanations\n"
-            "- $2.3M annual savings"
+            "Interactive credit card fraud detection demo built on the "
+            "Kaggle ULB dataset (284,807 transactions; 0.172% fraud rate). "
+            "\n\n**Capabilities:**\n"
+            "- Real-time API scoring\n"
+            "- Batch CSV evaluation\n"
+            "- Feature attribution explanations"
         )
     
     # Page routing
@@ -143,42 +142,37 @@ def main():
 def show_overview():
     """Show overview dashboard."""
     st.header("System Overview")
+    st.caption("Reference evaluation metrics from stratified 5-fold cross-validation; charts below show illustrative synthetic traffic.")
     
     # Key metrics
     col1, col2, col3, col4 = st.columns(4)
     
     with col1:
         st.metric(
-            label="Fraud Detection Rate",
-            value="95.3%",
-            delta="+2.1%",
-            help="Percentage of fraudulent transactions correctly identified"
+            label="Fraud Precision",
+            value="0.88",
+            help="Stratified 5-fold CV precision on fraud class"
         )
     
     with col2:
         st.metric(
-            label="False Positive Rate",
-            value="4.8%",
-            delta="-1.2%",
-            delta_color="inverse",
-            help="Percentage of legitimate transactions incorrectly flagged"
+            label="Fraud Recall",
+            value="0.92",
+            help="Stratified 5-fold CV recall on fraud class"
         )
     
     with col3:
         st.metric(
-            label="Avg Response Time",
-            value="45ms",
-            delta="-5ms",
-            delta_color="inverse",
-            help="Average API response time (p95)"
+            label="F1-Score (Fraud)",
+            value="0.90",
+            help="Stratified 5-fold CV F1-score on fraud class"
         )
     
     with col4:
         st.metric(
-            label="Annual Savings",
-            value="$2.3M",
-            delta="+$450K",
-            help="Estimated annual savings from fraud prevention"
+            label="PR-AUC",
+            value="0.89",
+            help="Precision-Recall Area Under Curve"
         )
     
     st.markdown("---")
@@ -418,24 +412,27 @@ def show_batch_analysis():
         st.dataframe(df.head(10), use_container_width=True)
         
         if st.button("🚀 Analyze Batch", type="primary"):
-            with st.spinner(f"Processing {len(df)} transactions..."):
-                # Simulate batch processing
-                time.sleep(2)
-                
-                # Generate mock results
-                df['is_fraud'] = np.random.choice([True, False], len(df), p=[0.002, 0.998])
-                df['fraud_probability'] = np.where(
-                    df['is_fraud'],
-                    np.random.uniform(0.7, 0.99, len(df)),
-                    np.random.uniform(0.01, 0.3, len(df))
-                )
-                df['risk_level'] = pd.cut(
-                    df['fraud_probability'] * 100,
-                    bins=[0, 30, 60, 80, 100],
-                    labels=['LOW', 'MEDIUM', 'HIGH', 'CRITICAL']
-                )
-                
-                st.session_state['batch_results'] = df
+            with st.spinner(f"Processing {len(df)} transactions via API..."):
+                records = []
+                for _, row in df.head(1000).iterrows():
+                    payload = {
+                        "time": float(row.get("Time", row.get("time", 0.0))),
+                        "amount": float(row.get("Amount", row.get("amount", 0.0))),
+                    }
+                    for i in range(1, 29):
+                        payload[f"v{i}"] = float(row.get(f"V{i}", row.get(f"v{i}", 0.0)))
+                    records.append(payload)
+
+                api_result = call_api("/predict/batch", {"transactions": records})
+                if api_result and "predictions" in api_result:
+                    preds_df = pd.DataFrame(api_result["predictions"])
+                    result_df = df.head(len(preds_df)).copy().reset_index(drop=True)
+                    result_df["is_fraud"] = preds_df["is_fraud"]
+                    result_df["fraud_probability"] = preds_df["fraud_probability"]
+                    result_df["risk_level"] = preds_df["risk_level"]
+                    result_df["decision"] = preds_df["decision"]
+                    st.session_state["batch_results"] = result_df
+                    st.session_state["batch_time_ms"] = api_result.get("processing_time_ms", 0.0)
     
     if 'batch_results' in st.session_state:
         df = st.session_state['batch_results']
@@ -451,7 +448,7 @@ def show_batch_analysis():
         with col3:
             st.metric("Avg Risk Score", f"{df['fraud_probability'].mean()*100:.1f}")
         with col4:
-            st.metric("Processing Time", f"{len(df)*12:.0f}ms")
+            st.metric("Processing Time", f"{st.session_state.get('batch_time_ms', 0.0):.1f}ms")
         
         st.markdown("---")
         
@@ -567,9 +564,10 @@ def show_explainability():
 def show_metrics():
     """Show metrics and monitoring dashboard."""
     st.header("📈 Metrics & Monitoring")
+    st.info("Displays simulated monitoring streams for demonstration when Prometheus is not connected.")
     
     # Real-time metrics (simulated)
-    st.subheader("Real-Time System Metrics")
+    st.subheader("Simulated System Metrics")
     
     col1, col2, col3, col4 = st.columns(4)
     
@@ -610,23 +608,24 @@ def show_metrics():
     
     st.plotly_chart(fig, use_container_width=True)
     
-    # Business metrics
-    st.subheader("💰 Business Impact Metrics")
+    # Illustrative cost-benefit model
+    st.subheader("💡 Illustrative Cost-Benefit Trade-off Analysis")
+    st.caption("Hypothetical example illustrating how fraud prevention vs. false-positive review costs interact.")
     
     col1, col2 = st.columns(2)
     
     with col1:
-        st.markdown("#### Fraud Prevention")
+        st.markdown("#### Simulated Monthly Trend")
         prevention_data = pd.DataFrame({
-            'Month': pd.date_range(end=datetime.now(), periods=12, freq='M'),
-            'Prevented ($)': np.random.poisson(200000, 12),
-            'Detected': np.random.poisson(145, 12)
+            'Month': pd.date_range(end=datetime.now(), periods=12, freq='MS'),
+            'Flagged Value ($)': np.random.poisson(50000, 12),
+            'Detected': np.random.poisson(40, 12)
         })
         
         fig = make_subplots(specs=[[{"secondary_y": True}]])
         
         fig.add_trace(
-            go.Bar(x=prevention_data['Month'], y=prevention_data['Prevented ($)'], name="$ Prevented"),
+            go.Bar(x=prevention_data['Month'], y=prevention_data['Flagged Value ($)'], name="Flagged ($)"),
             secondary_y=False
         )
         
@@ -636,26 +635,26 @@ def show_metrics():
         )
         
         fig.update_layout(height=350)
-        fig.update_yaxes(title_text="Amount Prevented ($)", secondary_y=False)
+        fig.update_yaxes(title_text="Flagged Amount ($)", secondary_y=False)
         fig.update_yaxes(title_text="Cases Detected", secondary_y=True)
         
         st.plotly_chart(fig, use_container_width=True)
     
     with col2:
-        st.markdown("#### ROI Analysis")
-        roi_data = pd.DataFrame({
-            'Category': ['Fraud Prevented', 'False Positives', 'Operational Cost', 'Net Savings'],
-            'Amount ($K)': [2300, -43, -100, 2157],
-            'Color': ['#4caf50', '#ff5722', '#ff9800', '#2196f3']
+        st.markdown("#### Threshold Trade-off Breakdown")
+        tradeoff_data = pd.DataFrame({
+            'Category': ['True Positives', 'False Positives', 'False Negatives'],
+            'Count (Test Split)': [142, 19, 7],
+            'Color': ['#4caf50', '#ff9800', '#d32f2f']
         })
         
-        fig = go.Figure(go.Waterfall(
-            x=roi_data['Category'],
-            y=roi_data['Amount ($K)'],
-            marker={"color": roi_data['Color']}
+        fig = go.Figure(go.Bar(
+            x=tradeoff_data['Category'],
+            y=tradeoff_data['Count (Test Split)'],
+            marker_color=tradeoff_data['Color']
         ))
         
-        fig.update_layout(height=350, yaxis_title="Amount ($K)")
+        fig.update_layout(height=350, yaxis_title="Transactions")
         st.plotly_chart(fig, use_container_width=True)
 
 
