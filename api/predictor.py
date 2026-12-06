@@ -1,123 +1,101 @@
 """
-Fraud prediction service with feature engineering and explainability.
+Fraud prediction service with deterministic model attribution explanations.
 """
 
-import pandas as pd
-import numpy as np
-from typing import Dict, List, Any
 import logging
 import pickle
 from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+import joblib
+import numpy as np
+import pandas as pd
+
+from api.config import settings
 
 logger = logging.getLogger(__name__)
+
+MODEL_FEATURE_COLUMNS: List[str] = ["Time"] + [f"V{i}" for i in range(1, 29)] + ["Amount"]
 
 
 class FraudPredictor:
     """
-    Fraud detection predictor with feature engineering.
-    
-    Handles:
-    - Model loading and caching
-    - Feature engineering (velocity, behavioral, temporal)
-    - Fraud prediction
-    - Risk scoring
-    - Explainability (SHAP/LIME)
+    Fraud detection predictor with risk scoring and deterministic explanations.
     """
-    
-    def __init__(self, model_path: str = None):
+
+    def __init__(self, model_path: Optional[str] = None, threshold: Optional[float] = None):
         """Initialize predictor."""
-        self.model_path = model_path or "./models/fraud_detector_v1.pkl"
+        self.model_path = model_path or settings.model_path
+        self.threshold = settings.model_threshold if threshold is None else float(threshold)
         self.model = None
-        self.explainer = None
-    
+        self.is_mock = False
+
     def load_model(self) -> None:
-        """Load ML model from disk."""
+        """Load ML model from disk, falling back to a deterministic baseline if missing."""
+        model_file = Path(self.model_path)
+        if not model_file.exists():
+            logger.warning(f"Model file not found: {self.model_path}")
+            logger.info("Using deterministic fallback baseline model for demonstration")
+            self.model = self._create_mock_model()
+            self.is_mock = True
+            return
+
         try:
-            model_file = Path(self.model_path)
-            
-            if not model_file.exists():
-                logger.warning(f"Model file not found: {self.model_path}")
-                logger.info("Using mock model for demonstration")
-                self.model = self._create_mock_model()
-                return
-            
-            with open(model_file, 'rb') as f:
-                self.model = pickle.load(f)
-            
+            try:
+                self.model = joblib.load(model_file)
+            except Exception:
+                with open(model_file, "rb") as f:
+                    self.model = pickle.load(f)
+            self.is_mock = False
             logger.info(f"Model loaded from {self.model_path}")
-            
         except Exception as e:
             logger.error(f"Error loading model: {e}")
-            logger.info("Using mock model for demonstration")
+            logger.info("Using deterministic fallback baseline model for demonstration")
             self.model = self._create_mock_model()
-    
+            self.is_mock = True
+
     def _create_mock_model(self):
-        """Create mock model for testing."""
-        class MockModel:
-            def predict(self, X):
-                # Simple heuristic: flag if amount > 500
-                if isinstance(X, pd.DataFrame):
-                    return (X['Amount'] > 500).astype(int).values
-                return np.array([0])
-            
-            def predict_proba(self, X):
-                predictions = self.predict(X)
-                proba = np.zeros((len(predictions), 2))
-                proba[:, 1] = predictions * 0.9 + (1 - predictions) * 0.05
-                proba[:, 0] = 1 - proba[:, 1]
-                return proba
-        
-        return MockModel()
-    
+        """Create deterministic heuristic baseline model when no artifact is present."""
+
+        class HeuristicBaselineModel:
+            def predict_proba(self, X: pd.DataFrame) -> np.ndarray:
+                if not isinstance(X, pd.DataFrame):
+                    X = pd.DataFrame(X, columns=MODEL_FEATURE_COLUMNS)
+                amount = X["Amount"].astype(float).values
+                v_cols = [f"V{i}" for i in range(1, 29)]
+                v_norm = np.sqrt(np.mean(np.square(X[v_cols].astype(float).values), axis=1))
+                logit = -2.8 + 0.0035 * np.minimum(amount, 2500.0) + 0.45 * np.minimum(v_norm, 6.0)
+                prob_fraud = 1.0 / (1.0 + np.exp(-logit))
+                prob_fraud = np.clip(prob_fraud, 0.01, 0.99)
+                return np.column_stack([1.0 - prob_fraud, prob_fraud])
+
+            def predict(self, X: pd.DataFrame) -> np.ndarray:
+                probs = self.predict_proba(X)[:, 1]
+                return (probs >= 0.5).astype(int)
+
+        return HeuristicBaselineModel()
+
     def is_model_loaded(self) -> bool:
         """Check if model is loaded."""
         return self.model is not None
-    
+
     def _prepare_features(self, transaction_data: Dict[str, Any]) -> pd.DataFrame:
-        """
-        Prepare features from transaction data.
-        
-        Args:
-            transaction_data: Raw transaction dictionary
-            
-        Returns:
-            DataFrame with prepared features
-        """
-        # Create dataframe
+        """Normalize incoming payload keys into canonical model feature columns."""
         df = pd.DataFrame([transaction_data])
-        
-        # Rename columns to match expected format
-        rename_map = {
-            'time': 'Time',
-            'amount': 'Amount'
-        }
-        rename_map.update({f'v{i}': f'V{i}' for i in range(1, 29)})
+        rename_map = {"time": "Time", "amount": "Amount"}
+        rename_map.update({f"v{i}": f"V{i}" for i in range(1, 29)})
         df = df.rename(columns=rename_map)
-        
-        # TODO: Apply feature engineering
-        # In production, would apply:
-        # - VelocityFeatureEngine
-        # - BehavioralFeatureEngine
-        # - TemporalFeatureEngine
-        # - RiskScorer
-        
-        return df
-    
-    def _calculate_risk_score(self, fraud_prob: float, features: pd.DataFrame) -> Dict[str, Any]:
-        """
-        Calculate comprehensive risk score.
-        
-        Args:
-            fraud_prob: Fraud probability from model
-            features: Transaction features
-            
-        Returns:
-            Dict with risk metrics
-        """
-        # Simple risk scoring based on fraud probability
-        risk_score = fraud_prob * 100
-        
-        # Determine risk level
+
+        for col in MODEL_FEATURE_COLUMNS:
+            if col not in df.columns:
+                df[col] = 0.0
+
+        return df[MODEL_FEATURE_COLUMNS].astype(float)
+
+    def _calculate_risk_score(self, fraud_prob: float) -> Dict[str, Any]:
+        """Convert fraud probability into risk score, level, decision, and confidence."""
+        risk_score = float(np.clip(fraud_prob * 100.0, 0.0, 100.0))
+
         if risk_score < 30:
             risk_level = "LOW"
         elif risk_score < 60:
@@ -126,140 +104,134 @@ class FraudPredictor:
             risk_level = "HIGH"
         else:
             risk_level = "CRITICAL"
-        
-        # Determine decision
+
         if risk_score < 30:
             decision = "APPROVE"
-        elif risk_score < 70:
+        elif risk_score < self.threshold * 100.0:
             decision = "REVIEW"
         else:
             decision = "DECLINE"
-        
-        # Calculate confidence
-        # Confidence is high when probability is near 0 or 1
-        confidence = abs(fraud_prob - 0.5) * 200
-        
+
+        confidence = abs(fraud_prob - 0.5) * 200.0
+
         return {
-            'risk_score': round(risk_score, 2),
-            'risk_level': risk_level,
-            'decision': decision,
-            'confidence': round(confidence, 2)
+            "risk_score": round(risk_score, 2),
+            "risk_level": risk_level,
+            "decision": decision,
+            "confidence": round(confidence, 2),
         }
-    
+
     def predict_single(self, transaction: Dict[str, Any]) -> Dict[str, Any]:
-        """
-        Predict fraud for a single transaction.
-        
-        Args:
-            transaction: Transaction data dictionary
-            
-        Returns:
-            Dict with prediction results
-        """
+        """Predict fraud for a single transaction."""
         if not self.is_model_loaded():
             raise RuntimeError("Model not loaded")
-        
-        # Prepare features
+
         features = self._prepare_features(transaction)
-        
-        # Get model prediction
-        prediction = self.model.predict(features)[0]
         proba = self.model.predict_proba(features)[0]
         fraud_probability = float(proba[1])
-        
-        # Calculate risk metrics
-        risk_metrics = self._calculate_risk_score(fraud_probability, features)
-        
+        is_fraud = bool(fraud_probability >= self.threshold)
+        risk_metrics = self._calculate_risk_score(fraud_probability)
+
         return {
-            'is_fraud': bool(prediction),
-            'fraud_probability': round(fraud_probability, 4),
-            **risk_metrics
+            "is_fraud": is_fraud,
+            "fraud_probability": round(fraud_probability, 4),
+            **risk_metrics,
         }
-    
+
     def predict_batch(self, transactions: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        """
-        Predict fraud for multiple transactions.
-        
-        Args:
-            transactions: List of transaction dictionaries
-            
-        Returns:
-            List of prediction result dictionaries
-        """
+        """Predict fraud for a batch of transactions."""
         if not self.is_model_loaded():
             raise RuntimeError("Model not loaded")
-        
+        if not transactions:
+            return []
+
+        frames = [self._prepare_features(txn) for txn in transactions]
+        batch_df = pd.concat(frames, ignore_index=True)
+        probas = self.model.predict_proba(batch_df)[:, 1]
+
         results = []
-        
-        # Process each transaction
-        # In production, would batch process for efficiency
-        for transaction in transactions:
-            result = self.predict_single(transaction)
-            results.append(result)
-        
+        for fraud_prob in probas:
+            prob_val = float(fraud_prob)
+            results.append(
+                {
+                    "is_fraud": bool(prob_val >= self.threshold),
+                    "fraud_probability": round(prob_val, 4),
+                    **self._calculate_risk_score(prob_val),
+                }
+            )
         return results
-    
+
+    def _compute_local_attributions(self, features: pd.DataFrame) -> np.ndarray:
+        """
+        Compute deterministic local feature attributions via baseline perturbation.
+
+        Measures how replacing each feature with a neutral reference value (0.0 for
+        PCA components, 50.0 for Amount, current value for Time) changes the predicted
+        fraud probability.
+        """
+        base_prob = float(self.model.predict_proba(features)[0, 1])
+        feature_names = list(features.columns)
+        contributions = np.zeros(len(feature_names), dtype=float)
+        neutral_defaults = {"Amount": 50.0, "Time": float(features["Time"].iloc[0])}
+
+        for idx, col in enumerate(feature_names):
+            baseline_val = neutral_defaults.get(col, 0.0)
+            if float(features[col].iloc[0]) == baseline_val:
+                continue
+            perturbed = features.copy()
+            perturbed[col] = baseline_val
+            perturbed_prob = float(self.model.predict_proba(perturbed)[0, 1])
+            contributions[idx] = base_prob - perturbed_prob
+
+        return contributions
+
     def explain_prediction(
         self,
         transaction: Dict[str, Any],
         method: str = "shap",
-        num_features: int = 10
+        num_features: int = 10,
     ) -> Dict[str, Any]:
-        """
-        Generate explanation for prediction.
-        
-        Args:
-            transaction: Transaction data
-            method: Explanation method ("shap" or "lime")
-            num_features: Number of top features
-            
-        Returns:
-            Dict with explanation data
-        """
+        """Generate deterministic local feature attribution explanation for a prediction."""
         if not self.is_model_loaded():
             raise RuntimeError("Model not loaded")
-        
-        # Prepare features
+
         features = self._prepare_features(transaction)
-        
-        # Get prediction
-        prediction = self.model.predict(features)[0]
         proba = self.model.predict_proba(features)[0]
-        
-        # Mock explanation (in production, would use actual SHAP/LIME)
-        feature_names = [f'V{i}' for i in range(1, 29)] + ['Amount']
-        feature_values = features[feature_names].iloc[0].values
-        
-        # Generate mock contributions (normally from SHAP)
-        contributions = np.random.randn(len(feature_names)) * 0.1
-        
-        # Sort by importance
+        fraud_prob = float(proba[1])
+        is_fraud = fraud_prob >= self.threshold
+
+        contributions = self._compute_local_attributions(features)
+        feature_names = list(features.columns)
+        feature_values = features.iloc[0].values
+
         importance = np.abs(contributions)
+        max_importance = float(np.max(importance)) if len(importance) > 0 else 0.0
+        normalized_importance = importance / max_importance if max_importance > 0 else importance
         top_indices = np.argsort(importance)[-num_features:][::-1]
-        
+
         top_features = []
         for idx in top_indices:
-            top_features.append({
-                'feature': feature_names[idx],
-                'value': float(feature_values[idx]),
-                'contribution': float(contributions[idx]),
-                'importance': float(importance[idx])
-            })
-        
-        # Generate explanation text
-        decision = "fraud" if prediction == 1 else "legitimate"
+            top_features.append(
+                {
+                    "feature": feature_names[idx],
+                    "value": round(float(feature_values[idx]), 6),
+                    "contribution": round(float(contributions[idx]), 6),
+                    "importance": round(float(normalized_importance[idx]), 4),
+                }
+            )
+
+        decision_label = "fraud" if is_fraud else "legitimate"
         top_feature = top_features[0]
-        
         explanation_text = (
-            f"This transaction was classified as {decision} "
-            f"(probability: {proba[1]:.2%}). "
-            f"The most important factor was {top_feature['feature']} "
+            f"This transaction was classified as {decision_label} "
+            f"(probability: {fraud_prob:.2%}). "
+            f"The most influential feature was {top_feature['feature']} "
             f"(value: {top_feature['value']:.4f}, "
             f"contribution: {top_feature['contribution']:+.4f})."
         )
-        
+
         return {
-            'top_features': top_features,
-            'explanation_text': explanation_text,
-            'method': method
+            "top_features": top_features,
+            "explanation_text": explanation_text,
+            "method": method,
         }
