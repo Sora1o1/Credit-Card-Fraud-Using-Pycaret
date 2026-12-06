@@ -38,7 +38,33 @@ class BehavioralFeatureEngine:
         self.lookback_days = lookback_days
         self.min_transactions = min_transactions
         self.user_profiles = {}
-        self.feature_names = []
+        self.feature_names: List[str] = []
+        self.user_col = 'user_id'
+        self.amount_col = 'amount'
+        self.time_col = 'timestamp'
+        self.merchant_col: Optional[str] = None
+
+    def _register_features(self, names: List[str]) -> None:
+        """Register generated feature names without duplicates."""
+        for name in names:
+            if name not in self.feature_names:
+                self.feature_names.append(name)
+
+    @staticmethod
+    def _resolve_columns(df: pd.DataFrame, user_col: str, amount_col: str, time_col: str):
+        """Resolve standard or Kaggle-style column names safely."""
+        resolved_amount = amount_col if amount_col in df.columns else ('Amount' if 'Amount' in df.columns else amount_col)
+        resolved_time = time_col if time_col in df.columns else ('Time' if 'Time' in df.columns else time_col)
+        return user_col, resolved_amount, resolved_time
+
+    @staticmethod
+    def _to_datetime_series(series: pd.Series) -> pd.Series:
+        """Convert datetime, string, or numeric seconds into pandas datetime."""
+        if pd.api.types.is_datetime64_any_dtype(series):
+            return series
+        if pd.api.types.is_numeric_dtype(series):
+            return pd.to_datetime(series, unit='s', origin='2013-09-01')
+        return pd.to_datetime(series)
         
     def fit(self, df: pd.DataFrame, user_col: str = 'user_id',
             amount_col: str = 'amount', time_col: str = 'timestamp',
@@ -56,13 +82,14 @@ class BehavioralFeatureEngine:
         Returns:
             self
         """
-        self.user_col = user_col
-        self.amount_col = amount_col
-        self.time_col = time_col
+        self.user_col, self.amount_col, self.time_col = self._resolve_columns(
+            df, user_col, amount_col, time_col
+        )
         self.merchant_col = merchant_col
         
         # Build user profiles from historical data
-        self._build_user_profiles(df)
+        if not df.empty:
+            self._build_user_profiles(df)
         
         return self
     
@@ -77,6 +104,18 @@ class BehavioralFeatureEngine:
             DataFrame with behavioral features
         """
         df = df.copy()
+        self.feature_names = []
+
+        if df.empty:
+            return df
+
+        self.user_col, self.amount_col, self.time_col = self._resolve_columns(
+            df, self.user_col, self.amount_col, self.time_col
+        )
+        temp_user_col_added = False
+        if self.user_col not in df.columns:
+            df[self.user_col] = 'global_user'
+            temp_user_col_added = True
         
         # Amount-based behavioral features
         df = self._add_amount_features(df)
@@ -90,6 +129,9 @@ class BehavioralFeatureEngine:
         
         # Pattern change detection
         df = self._add_pattern_change_features(df)
+
+        if temp_user_col_added:
+            df = df.drop(columns=[self.user_col])
         
         return df
     
@@ -108,8 +150,14 @@ class BehavioralFeatureEngine:
         - Temporal patterns (preferred hours, days)
         - Merchant preferences (if available)
         """
-        for user_id in df[self.user_col].unique():
-            user_data = df[df[self.user_col] == user_id]
+        self.user_profiles = {}
+        work_df = df.copy()
+        if self.user_col not in work_df.columns:
+            work_df[self.user_col] = 'global_user'
+        work_df[self.time_col] = self._to_datetime_series(work_df[self.time_col])
+
+        for user_id in work_df[self.user_col].unique():
+            user_data = work_df[work_df[self.user_col] == user_id]
             
             # Need minimum transactions for reliable profile
             if len(user_data) < self.min_transactions:
@@ -117,26 +165,25 @@ class BehavioralFeatureEngine:
                 continue
             
             amounts = user_data[self.amount_col]
+            times = user_data[self.time_col]
             
             profile = {
                 # Amount statistics
-                'amount_mean': amounts.mean(),
-                'amount_std': amounts.std() if len(amounts) > 1 else amounts.mean() * 0.5,
-                'amount_median': amounts.median(),
-                'amount_min': amounts.min(),
-                'amount_max': amounts.max(),
-                'amount_p25': amounts.quantile(0.25),
-                'amount_p75': amounts.quantile(0.75),
-                'amount_p90': amounts.quantile(0.90),
+                'amount_mean': float(amounts.mean()),
+                'amount_std': float(amounts.std()) if len(amounts) > 1 else float(amounts.mean()) * 0.5,
+                'amount_median': float(amounts.median()),
+                'amount_min': float(amounts.min()),
+                'amount_max': float(amounts.max()),
+                'amount_p25': float(amounts.quantile(0.25)),
+                'amount_p75': float(amounts.quantile(0.75)),
+                'amount_p90': float(amounts.quantile(0.90)),
                 
                 # Temporal patterns
-                'avg_hour': pd.to_datetime(user_data[self.time_col]).dt.hour.mean(),
-                'typical_day': pd.to_datetime(user_data[self.time_col]).dt.dayofweek.mode()[0] if len(user_data) > 0 else 3,
+                'avg_hour': float(times.dt.hour.mean()),
+                'typical_day': int(times.dt.dayofweek.mode()[0]) if len(user_data) > 0 else 3,
                 
                 # Transaction frequency
-                'avg_daily_txns': len(user_data) / max(1, 
-                    (user_data[self.time_col].max() - user_data[self.time_col].min()).days
-                ),
+                'avg_daily_txns': len(user_data) / max(1, (times.max() - times.min()).days),
                 
                 # Total transactions
                 'total_txns': len(user_data)
@@ -216,7 +263,7 @@ class BehavioralFeatureEngine:
         amount_features = df.apply(compute_amount_features, axis=1)
         df = pd.concat([df, amount_features], axis=1)
         
-        self.feature_names.extend(amount_features.columns.tolist())
+        self._register_features(amount_features.columns.tolist())
         
         return df
     
@@ -229,9 +276,10 @@ class BehavioralFeatureEngine:
         - Is usual day of week?
         - Night transaction flag (unusual hours)
         """
-        def compute_temporal_features(row):
+        times = self._to_datetime_series(df[self.time_col])
+
+        def compute_temporal_features(row, txn_time):
             user_id = row[self.user_col]
-            txn_time = pd.to_datetime(row[self.time_col])
             
             profile = self.user_profiles.get(user_id, self._get_default_profile())
             
@@ -256,10 +304,13 @@ class BehavioralFeatureEngine:
                 'is_weekend': is_weekend
             })
         
-        temporal_features = df.apply(compute_temporal_features, axis=1)
+        temporal_features = pd.DataFrame(
+            [compute_temporal_features(row, t) for (_, row), t in zip(df.iterrows(), times)],
+            index=df.index
+        )
         df = pd.concat([df, temporal_features], axis=1)
         
-        self.feature_names.extend(temporal_features.columns.tolist())
+        self._register_features(temporal_features.columns.tolist())
         
         return df
     
@@ -280,8 +331,8 @@ class BehavioralFeatureEngine:
             # Is this a familiar merchant?
             is_familiar = int(merchant in profile['top_merchants'])
             
-            # New merchant flag (potential risk)
-            is_new_merchant = int(not is_familiar and profile['total_txns'] > 10)
+            # New merchant flag (potential risk when user has an established profile)
+            is_new_merchant = int(not is_familiar and profile['total_txns'] >= self.min_transactions)
             
             return pd.Series({
                 'is_familiar_merchant': is_familiar,
@@ -291,7 +342,7 @@ class BehavioralFeatureEngine:
         merchant_features = df.apply(compute_merchant_features, axis=1)
         df = pd.concat([df, merchant_features], axis=1)
         
-        self.feature_names.extend(merchant_features.columns.tolist())
+        self._register_features(merchant_features.columns.tolist())
         
         return df
     
@@ -329,7 +380,7 @@ class BehavioralFeatureEngine:
             (df['is_night_transaction'] * 10)  # Night weight
         ).clip(0, 100)
         
-        self.feature_names.extend([
+        self._register_features([
             'unusual_pattern_count',
             'multiple_unusual_patterns',
             'behavioral_risk_score'
@@ -385,7 +436,7 @@ if __name__ == "__main__":
     })
     
     # Train and apply behavioral features
-    behavioral_engine = Behavioral FeatureEngine()
+    behavioral_engine = BehavioralFeatureEngine()
     behavioral_engine.fit(historical_data)
     result = behavioral_engine.transform(test_data)
     
