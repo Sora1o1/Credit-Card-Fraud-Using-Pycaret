@@ -15,9 +15,7 @@ services:
       - REDIS_URL=redis://redis:6379
       - POSTGRES_URL=postgresql://frauddb:fraudpass@postgres:5432/frauddetection
     volumes:
-      - ./models:/app/models:ro
       - ./logs:/app/logs
-      - ./data:/app/data:ro
     depends_on:
       - redis
       - postgres
@@ -25,7 +23,7 @@ services:
     networks:
       - fraud-network
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -61,7 +59,6 @@ services:
       - POSTGRES_PASSWORD=fraudpass
     volumes:
       - postgres-data:/var/lib/postgresql/data
-      - ./sql/init.sql:/docker-entrypoint-initdb.d/init.sql
     restart: unless-stopped
     networks:
       - fraud-network
@@ -99,7 +96,6 @@ services:
       - GF_USERS_ALLOW_SIGN_UP=false
     volumes:
       - grafana-data:/var/lib/grafana
-      - ./monitoring/grafana-dashboards:/etc/grafana/provisioning/dashboards
     depends_on:
       - prometheus
     restart: unless-stopped
