@@ -16,7 +16,6 @@ import numpy as np
 import pandas as pd
 from typing import List, Dict, Optional, Tuple, Any, Callable
 import warnings
-warnings.filterwarnings('ignore')
 
 try:
     from lime import lime_tabular
@@ -35,7 +34,7 @@ class LIMEExplainer:
     
     def __init__(self, model, 
                  feature_names: List[str],
-                 class_names: List[str] = ['Legitimate', 'Fraud'],
+                 class_names: Optional[List[str]] = None,
                  categorical_features: Optional[List[int]] = None):
         """
         Initialize LIME explainer.
@@ -51,7 +50,7 @@ class LIMEExplainer:
         
         self.model = model
         self.feature_names = feature_names
-        self.class_names = class_names
+        self.class_names = list(class_names) if class_names is not None else ['Legitimate', 'Fraud']
         self.categorical_features = categorical_features or []
         self.explainer = None
         
@@ -99,11 +98,8 @@ class LIMEExplainer:
         if self.explainer is None:
             raise ValueError("Must call fit() before explain_instance()")
         
-        # Convert to numpy array if needed
-        if isinstance(instance, pd.Series):
-            instance_array = instance.values
-        else:
-            instance_array = instance
+        # Convert to 1D numpy array
+        instance_array = np.asarray(instance.values if isinstance(instance, pd.Series) else instance, dtype=float)
         
         # Get LIME explanation
         exp = self.explainer.explain_instance(
@@ -114,7 +110,7 @@ class LIMEExplainer:
         )
         
         # Get prediction
-        fraud_prob = self.model.predict_proba([instance_array])[0][1]
+        fraud_prob = self.model.predict_proba(instance_array.reshape(1, -1))[0][1]
         
         # Extract feature contributions
         feature_contributions = exp.as_list()
@@ -159,14 +155,14 @@ class LIMEExplainer:
             Dictionary with counterfactual suggestions
         """
         if isinstance(instance, pd.Series):
-            instance_array = instance.values
+            instance_array = np.asarray(instance.values, dtype=float)
             instance_dict = instance.to_dict()
         else:
-            instance_array = instance
-            instance_dict = {self.feature_names[i]: val for i, val in enumerate(instance)}
+            instance_array = np.asarray(instance, dtype=float)
+            instance_dict = {self.feature_names[i]: val for i, val in enumerate(instance_array)}
         
         # Get current prediction
-        current_pred = self.model.predict_proba([instance_array])[0]
+        current_pred = self.model.predict_proba(instance_array.reshape(1, -1))[0]
         current_class = int(current_pred[1] > 0.5)
         
         # Get LIME explanation
