@@ -8,10 +8,7 @@ tailored for fraud detection context.
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
-import seaborn as sns
 from typing import List, Dict, Optional, Tuple, Any
-import warnings
-warnings.filterwarnings('ignore')
 
 try:
     import shap
@@ -27,14 +24,23 @@ class ExplanationVisualizer:
     Supports both SHAP and LIME visualizations with consistent styling.
     """
     
-    def __init__(self, style: str = 'seaborn'):
+    def __init__(self, style: str = 'seaborn-v0_8'):
         """
         Initialize visualizer.
         
         Args:
-            style: Matplotlib style ('seaborn', 'ggplot', 'default')
+            style: Matplotlib style ('seaborn-v0_8', 'ggplot', 'default')
         """
-        plt.style.use(style)
+        candidates = [style]
+        if style == 'seaborn':
+            candidates = ['seaborn-v0_8', 'seaborn', 'ggplot', 'default']
+        elif style != 'default':
+            candidates = [style, 'default']
+
+        for candidate in candidates:
+            if candidate == 'default' or candidate in plt.style.available:
+                plt.style.use(candidate)
+                break
         self.colors = {
             'positive': '#FF6B6B',  # Red for increasing fraud risk
             'negative': '#4ECDC4',  # Teal for decreasing fraud risk
