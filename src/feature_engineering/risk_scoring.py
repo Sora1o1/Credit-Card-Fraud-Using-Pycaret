@@ -11,7 +11,7 @@ Business Impact:
 
 import pandas as pd
 import numpy as np
-from typing import Dict, List, Tuple, Optional
+from typing import Dict, List, Tuple, Optional, Any
 from enum import Enum
 
 
@@ -57,7 +57,12 @@ class RiskScorer:
             
         Note: Weights should sum to 1.0
         """
-        total_weight = velocity_weight + behavioral_weight + temporal_weight + amount_weight
+        weights_input = [velocity_weight, behavioral_weight, temporal_weight, amount_weight]
+        if any(w < 0 for w in weights_input):
+            raise ValueError("All risk weights must be non-negative")
+        total_weight = sum(weights_input)
+        if total_weight <= 0:
+            raise ValueError("Sum of risk weights must be positive")
         
         # Normalize weights
         self.weights = {
@@ -101,6 +106,8 @@ class RiskScorer:
             DataFrame with risk scores and decisions
         """
         df = df.copy()
+        if df.empty:
+            return df
         
         # Calculate component scores
         df['velocity_risk'] = self._calculate_velocity_risk(df, velocity_features)
@@ -148,10 +155,10 @@ class RiskScorer:
         available_features = [f for f in features if f in df.columns]
         
         if not available_features:
-            return pd.Series(0, index=df.index)
+            return pd.Series(0.0, index=df.index, dtype=float)
         
         # Normalize and combine
-        risk_score = pd.Series(0, index=df.index)
+        risk_score = pd.Series(0.0, index=df.index, dtype=float)
         
         for feature in available_features:
             if feature in ['is_rapid_fire', 'is_velocity_spike_1H', 'is_accelerating']:
@@ -183,14 +190,14 @@ class RiskScorer:
         available_features = [f for f in features if f in df.columns]
         
         if not available_features:
-            return pd.Series(0, index=df.index)
+            return pd.Series(0.0, index=df.index, dtype=float)
         
         # If behavioral_risk_score already exists, use it
         if 'behavioral_risk_score' in df.columns:
-            return df['behavioral_risk_score']
+            return df['behavioral_risk_score'].astype(float).clip(0, 100)
         
         # Otherwise, calculate from components
-        risk_score = pd.Series(0, index=df.index)
+        risk_score = pd.Series(0.0, index=df.index, dtype=float)
         
         for feature in available_features:
             if feature in ['is_amount_outlier', 'exceeds_historical_max']:
@@ -220,9 +227,9 @@ class RiskScorer:
         available_features = [f for f in features if f in df.columns]
         
         if not available_features:
-            return pd.Series(0, index=df.index)
+            return pd.Series(0.0, index=df.index, dtype=float)
         
-        risk_score = pd.Series(0, index=df.index)
+        risk_score = pd.Series(0.0, index=df.index, dtype=float)
         
         for feature in available_features:
             if feature == 'is_peak_fraud_hour':
@@ -252,9 +259,9 @@ class RiskScorer:
         available_features = [f for f in features if f in df.columns]
         
         if not available_features:
-            return pd.Series(0, index=df.index)
+            return pd.Series(0.0, index=df.index, dtype=float)
         
-        risk_score = pd.Series(0, index=df.index)
+        risk_score = pd.Series(0.0, index=df.index, dtype=float)
         
         for feature in available_features:
             if feature == 'amount_z_score':
@@ -268,6 +275,8 @@ class RiskScorer:
     
     def _get_risk_level(self, score: float) -> str:
         """Assign risk level based on score."""
+        if pd.isna(score):
+            return RiskLevel.LOW.value
         for level, (low, high) in self.risk_thresholds.items():
             if low <= score < high:
                 return level.value
@@ -305,7 +314,7 @@ class RiskScorer:
         
         return confidence.round(2)
     
-    def get_risk_explanation(self, row: pd.Series) -> Dict[str, any]:
+    def get_risk_explanation(self, row: pd.Series) -> Dict[str, Any]:
         """
         Generate human-readable explanation for a transaction's risk score.
         
@@ -366,7 +375,8 @@ class RiskScorer:
             approve_threshold: Score below which to auto-approve
             decline_threshold: Score above which to auto-decline
         """
-        assert 0 <= approve_threshold < decline_threshold <= 100
+        if not (0 <= approve_threshold < decline_threshold <= 100):
+            raise ValueError("Thresholds must satisfy 0 <= approve_threshold < decline_threshold <= 100")
         
         self.decision_thresholds = {
             'auto_approve': approve_threshold,
