@@ -27,16 +27,36 @@ class VelocityFeatureEngine:
     - Is this transaction frequency unusual for this user?
     """
     
-    def __init__(self, windows: Optional[List[str]] = None):
+    def __init__(self, windows: Optional[List[str]] = None, rapid_fire_threshold: int = 300):
         """
         Initialize the velocity feature engine.
         
         Args:
             windows: Time windows for velocity calculation.
                     Default: ['1H', '6H', '24H', '7D']
+            rapid_fire_threshold: Seconds threshold for rapid-fire flag.
         """
         self.windows = windows or ['1H', '6H', '24H', '7D']
-        self.feature_names = []
+        self.rapid_fire_threshold = rapid_fire_threshold
+        self.feature_names: List[str] = []
+        self.user_col = 'user_id'
+        self.time_col = 'timestamp'
+        self.baseline_stats: Dict[str, float] = {}
+
+    def _register_features(self, names: List[str]) -> None:
+        """Register generated feature names without duplicates."""
+        for name in names:
+            if name not in self.feature_names:
+                self.feature_names.append(name)
+
+    @staticmethod
+    def _to_datetime_series(series: pd.Series) -> pd.Series:
+        """Convert datetime, string, or numeric seconds into pandas datetime."""
+        if pd.api.types.is_datetime64_any_dtype(series):
+            return series
+        if pd.api.types.is_numeric_dtype(series):
+            return pd.to_datetime(series, unit='s', origin='2013-09-01')
+        return pd.to_datetime(series)
         
     def fit(self, df: pd.DataFrame, user_col: str = 'user_id', 
             time_col: str = 'timestamp') -> 'VelocityFeatureEngine':
@@ -52,10 +72,11 @@ class VelocityFeatureEngine:
             self
         """
         self.user_col = user_col
-        self.time_col = time_col
+        self.time_col = time_col if time_col in df.columns else ('Time' if 'Time' in df.columns else time_col)
         
         # Store baseline statistics for comparison
-        self._compute_baseline_stats(df)
+        if not df.empty:
+            self._compute_baseline_stats(df)
         
         return self
     
@@ -70,10 +91,21 @@ class VelocityFeatureEngine:
             DataFrame with added velocity features
         """
         df = df.copy()
+        self.feature_names = []
+
+        if df.empty:
+            return df
+
+        if self.time_col not in df.columns and self.time_col == 'timestamp' and 'Time' in df.columns:
+            self.time_col = 'Time'
+
+        temp_user_col_added = False
+        if self.user_col not in df.columns:
+            df[self.user_col] = 'global_user'
+            temp_user_col_added = True
         
         # Ensure timestamp is datetime
-        if not pd.api.types.is_datetime64_any_dtype(df[self.time_col]):
-            df[self.time_col] = pd.to_datetime(df[self.time_col])
+        df[self.time_col] = self._to_datetime_series(df[self.time_col])
         
         # Sort by user and time
         df = df.sort_values([self.user_col, self.time_col])
@@ -87,6 +119,9 @@ class VelocityFeatureEngine:
         
         # Add time-since-last-transaction
         df = self._add_time_since_last(df)
+
+        if temp_user_col_added:
+            df = df.drop(columns=[self.user_col])
         
         return df
     
@@ -108,11 +143,14 @@ class VelocityFeatureEngine:
     def _compute_baseline_stats(self, df: pd.DataFrame) -> None:
         """Compute baseline statistics for each user."""
         self.baseline_stats = {}
+        group_col = self.user_col if self.user_col in df.columns else None
         
         for window in self.windows:
-            # Average transaction count per window for each user
-            counts = df.groupby(self.user_col).size()
-            self.baseline_stats[f'avg_count_{window}'] = counts.mean()
+            if group_col:
+                counts = df.groupby(group_col).size()
+                self.baseline_stats[f'avg_count_{window}'] = float(counts.mean())
+            else:
+                self.baseline_stats[f'avg_count_{window}'] = float(len(df))
     
     def _add_window_features(self, df: pd.DataFrame, window: str) -> pd.DataFrame:
         """
@@ -125,15 +163,18 @@ class VelocityFeatureEngine:
         """
         window_key = window
         
-        # Rolling count of transactions in window
-        df[f'count_{window_key}'] = (
-            df.groupby(self.user_col)[self.time_col]
-            .transform(lambda x: x.rolling(window, on=x).count() - 1)
-        )
+        # Rolling count of prior transactions in window per user
+        counts = pd.Series(0.0, index=df.index)
+        for _, group in df.groupby(self.user_col, sort=False):
+            ts_series = pd.Series(1, index=group[self.time_col])
+            rolling_counts = ts_series.rolling(window).count() - 1
+            counts.loc[group.index] = rolling_counts.values
+
+        df[f'count_{window_key}'] = counts.clip(lower=0)
         
         # Convert window to hours for velocity calculation
         window_hours = pd.Timedelta(window).total_seconds() / 3600
-        df[f'velocity_{window_key}'] = df[f'count_{window_key}'] / window_hours
+        df[f'velocity_{window_key}'] = df[f'count_{window_key}'] / window_hours if window_hours > 0 else 0.0
         
         # Detect velocity spikes (3x baseline)
         baseline_avg = self.baseline_stats.get(f'avg_count_{window}', 1)
@@ -142,10 +183,11 @@ class VelocityFeatureEngine:
         ).astype(int)
         
         # Add to feature names
-        for suffix in ['count', 'velocity', 'is_velocity_spike']:
-            feat_name = f'{suffix}_{window_key}'
-            if feat_name not in self.feature_names:
-                self.feature_names.append(feat_name)
+        self._register_features([
+            f'count_{window_key}',
+            f'velocity_{window_key}',
+            f'is_velocity_spike_{window_key}'
+        ])
         
         return df
     
@@ -185,7 +227,7 @@ class VelocityFeatureEngine:
             df[f'count_{short_window}'] - df[f'count_{long_window}']
         )
         
-        self.feature_names.extend([
+        self._register_features([
             'velocity_ratio', 
             'is_accelerating', 
             'count_delta'
@@ -208,17 +250,18 @@ class VelocityFeatureEngine:
             .dt.total_seconds()
         )
         
-        # Fill first transaction for each user with median
+        # Fill first transaction for each user with median (or 0 if single transaction)
         median_time = df['time_since_last_txn'].median()
-        df['time_since_last_txn'].fillna(median_time, inplace=True)
+        fill_value = 0.0 if pd.isna(median_time) else float(median_time)
+        df['time_since_last_txn'] = df['time_since_last_txn'].fillna(fill_value)
         
-        # Flag suspiciously fast transactions (<5 minutes)
-        df['is_rapid_fire'] = (df['time_since_last_txn'] < 300).astype(int)
+        # Flag suspiciously fast transactions
+        df['is_rapid_fire'] = (df['time_since_last_txn'] < self.rapid_fire_threshold).astype(int)
         
         # Inverse: time per transaction (velocity indicator)
         df['seconds_per_txn'] = df['time_since_last_txn']
         
-        self.feature_names.extend([
+        self._register_features([
             'time_since_last_txn',
             'is_rapid_fire',
             'seconds_per_txn'
