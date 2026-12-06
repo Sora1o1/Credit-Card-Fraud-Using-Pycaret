@@ -16,7 +16,6 @@ import numpy as np
 import pandas as pd
 from typing import List, Dict, Optional, Tuple, Any
 import warnings
-warnings.filterwarnings('ignore')
 
 try:
     import shap
@@ -92,9 +91,11 @@ class SHAPExplainer:
         
         # Store base value (expected model output)
         if hasattr(self.explainer, 'expected_value'):
-            self.base_value = self.explainer.expected_value
-            if isinstance(self.base_value, np.ndarray):
-                self.base_value = self.base_value[1]  # Fraud class
+            base_val = self.explainer.expected_value
+            if isinstance(base_val, (list, np.ndarray)):
+                self.base_value = float(base_val[1] if len(base_val) > 1 else base_val[0])
+            else:
+                self.base_value = float(base_val)
         
         return self
     
@@ -118,7 +119,9 @@ class SHAPExplainer:
         
         # For binary classification, extract fraud class (class 1)
         if isinstance(shap_values, list):
-            shap_values = shap_values[1]
+            shap_values = shap_values[1] if len(shap_values) > 1 else shap_values[0]
+        elif isinstance(shap_values, np.ndarray) and shap_values.ndim == 3:
+            shap_values = shap_values[:, :, 1] if shap_values.shape[2] > 1 else shap_values[:, :, 0]
         
         self.shap_values = shap_values
         
@@ -236,7 +239,9 @@ class SHAPExplainer:
         
         # For binary classification, extract fraud class
         if isinstance(interaction_values, list):
-            interaction_values = interaction_values[1]
+            interaction_values = interaction_values[1] if len(interaction_values) > 1 else interaction_values[0]
+        elif isinstance(interaction_values, np.ndarray) and interaction_values.ndim == 4:
+            interaction_values = interaction_values[:, :, :, 1]
         
         feat1_idx = self.feature_names.index(feature1)
         
