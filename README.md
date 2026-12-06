@@ -108,11 +108,10 @@ Implementation: `/src/explainability/`
 - Explainability views (SHAP/LIME)
 - Performance monitoring
 
-**Deployment** (`/docs/DEPLOYMENT.md`)
-- Docker containerization
-- Cloud deployment guides (AWS, GCP, Azure)
-- CI/CD pipeline with GitHub Actions
-- Monitoring with Prometheus/Grafana
+**Deployment**
+- Docker containerization (`Dockerfile`, `docker-compose.yml`)
+- CI pipeline with GitHub Actions (`.github/workflows/ci-cd.yml`)
+- Monitoring configuration with Prometheus (`monitoring/prometheus.yml`)
 
 ---
 
@@ -120,16 +119,22 @@ Implementation: `/src/explainability/`
 
 ```
 fraud-detection/
-├── Credit_Card_Fraud_Detection.ipynb  # Main analysis notebook
+├── Credit_Card_Fraud_Detection.ipynb        # Exploratory analysis & PyCaret notebook
+├── notebooks/
+│   └── 02_Advanced_Feature_Engineering.ipynb
 ├── src/
-│   ├── feature_engineering/           # Feature creation modules
-│   └── explainability/                # SHAP/LIME implementations
-├── api/                               # FastAPI application
-├── dashboard/                         # Streamlit dashboard
-├── tests/                            # Unit and integration tests
-├── docs/                             # Deployment documentation
+│   ├── training.py                          # Reproducible CV training & evaluation CLI
+│   ├── feature_engineering/                 # Velocity, behavioral, temporal, risk modules
+│   └── explainability/                      # SHAP/LIME wrappers and visualization tools
+├── api/                                     # FastAPI REST service & Pydantic schemas
+├── dashboard/                               # Streamlit interactive dashboard
+├── monitoring/                              # Prometheus scrape & alert rules
+├── tests/                                   # Unit, integration, and latency tests
 ├── Dockerfile
 ├── docker-compose.yml
+├── requirements.txt
+├── DATA_README.md
+├── LICENSE
 └── README.md
 ```
 
@@ -138,6 +143,8 @@ fraud-detection/
 ## Quick Start
 
 ### 1. Download Dataset
+
+See [DATA_README.md](DATA_README.md) for dataset download instructions, statistics, and citation.
 
 ```bash
 # Download from Kaggle
@@ -151,15 +158,20 @@ unzip creditcardfraud.zip
 pip install -r requirements.txt
 ```
 
-### 3. Run Notebook
+### 3. Train & Evaluate Baseline Pipeline
 
 ```bash
-jupyter notebook Credit_Card_Fraud_Detection.ipynb
+# Train with creditcard.csv (or pass --synthetic for offline verification)
+python -m src.training --data creditcard.csv --output models/fraud_detector_v1.pkl
 ```
 
-### 4. Launch Dashboard (Optional)
+### 4. Run API and Dashboard (Optional)
 
 ```bash
+# Terminal 1: Start FastAPI service
+uvicorn api.main:app --reload --port 8000
+
+# Terminal 2: Start Streamlit dashboard
 streamlit run dashboard/app.py
 ```
 
@@ -216,43 +228,34 @@ Actual Fraud      142        7
 
 ## Testing
 
-Comprehensive test suite with 150+ tests:
+Automated test suite covering feature engineering, explainability visualization, training, API endpoints, integration, and latency (43 tests):
 
 ```bash
-# Run all tests
-pytest
+# Run with standard library unittest
+python -m unittest discover -s tests -v
 
-# With coverage report
-pytest --cov=src --cov-report=html
+# Or with pytest
+pytest
 ```
 
 **Test Categories:**
-- Unit tests for feature engineering components
-- Integration tests for end-to-end pipeline
-- Performance tests for latency/throughput
-
-**Coverage**: 89% across feature engineering and explainability modules
+- Unit tests (`tests/unit/`): Velocity, behavioral, temporal, risk scoring, training pipeline, explainability visualization, and API endpoints
+- Integration tests (`tests/integration/`): End-to-end feature engineering, model training, and prediction serving
+- Performance tests (`tests/performance/`): Single-transaction latency and batch feature pipeline throughput
 
 ---
 
 ## Deployment
 
-### Docker
+### Containerized Setup
 
 ```bash
 # Build and run with Docker Compose
 docker-compose up -d
 
 # Access API at http://localhost:8000
-# Access dashboard at http://localhost:8501
+# Access API docs at http://localhost:8000/docs
 ```
-
-### Cloud Deployment
-
-See `/docs/DEPLOYMENT.md` for detailed guides:
-- AWS ECS/Lambda
-- Google Cloud Run
-- Azure Container Instances
 
 ---
 
